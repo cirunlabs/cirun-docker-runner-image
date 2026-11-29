@@ -95,8 +95,6 @@ jobs:
             done
             docker version --format "client={{.Client.Version}} server={{.Server.Version}}"
             docker run --rm hello-world | head -5
-            # Hosts with the legacy ip_tables module keep using iptables-legacy.
-            readlink -f "$(command -v iptables)" | grep -q legacy
           '
 
       - name: Smoke — docker-in-docker on a kernel without legacy ip_tables
@@ -122,6 +120,22 @@ jobs:
               docker run --rm hello-world | head -5
               readlink -f "$(command -v iptables)" | grep -q nft
             '
+
+      # Runs after the steps above: the loaded modules stay for the job.
+      - name: Smoke — docker-in-docker on a kernel with legacy ip_tables
+        run: |
+          set -euo pipefail
+          IMG=cirun-docker-runner-image:test-${{ matrix.variant }}
+          sudo modprobe -a ip_tables iptable_nat iptable_filter
+          docker run --rm --privileged "$IMG" bash -lc '
+            set -e
+            for i in $(seq 1 30); do
+              docker info >/dev/null 2>&1 && break
+              sleep 1
+            done
+            docker run --rm hello-world | head -5
+            readlink -f "$(command -v iptables)" | grep -q legacy
+          '
 
       - name: Smoke — docker-out-of-docker (host socket)
         run: |
