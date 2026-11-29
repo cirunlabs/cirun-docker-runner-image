@@ -16,6 +16,13 @@ set -euo pipefail
 
 log() { echo "[cirun-runner] $*" >&2; }
 
+# Select iptables-<backend> and check it can create+delete a nat chain.
+probe_iptables() {
+    update-alternatives --set iptables "/usr/sbin/iptables-$1" >/dev/null 2>&1 || true
+    iptables -t nat -N __cirun_probe >/dev/null 2>&1 || return 1
+    iptables -t nat -X __cirun_probe >/dev/null 2>&1 || true
+}
+
 start_dockerd_if_possible() {
     if [[ -S /var/run/docker.sock ]]; then
         log "host docker socket detected; using docker-out-of-docker"
@@ -27,17 +34,23 @@ start_dockerd_if_possible() {
     # is whether we can actually write to the kernel — try a no-op iptables
     # rule create+delete on the nat table (what dockerd does at startup).
     # iptables-legacy is more reliable than nftables inside containers, so
-    # switch first.
-    update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null 2>&1 || true
-
-    if ! iptables -t nat -N __cirun_probe >/dev/null 2>&1; then
+    # try it first. Kernels without the legacy ip_tables module (nf_tables
+    # only) fail that probe, so fall back to iptables-nft.
+    local backend
+    if probe_iptables legacy; then
+        backend=legacy
+    elif probe_iptables nft; then
+        backend=nft
+        update-alternatives --set ip6tables /usr/sbin/ip6tables-nft >/dev/null 2>&1 || true
+    else
+        # Same alternatives state as before the nft attempt.
+        update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null 2>&1 || true
         log "no host socket and iptables write denied; docker daemon will NOT be started"
         log "jobs that need docker will fail. Mount /var/run/docker.sock or run privileged."
         return 0
     fi
-    iptables -t nat -X __cirun_probe >/dev/null 2>&1 || true
 
-    log "starting embedded dockerd (docker-in-docker)"
+    log "starting embedded dockerd (docker-in-docker, iptables-$backend)"
 
     # fuse-overlayfs avoids needing the host's overlay module configured for
     # nested mounts. vfs is the safe fallback if even that fails.
