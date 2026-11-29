@@ -95,7 +95,33 @@ jobs:
             done
             docker version --format "client={{.Client.Version}} server={{.Server.Version}}"
             docker run --rm hello-world | head -5
+            # Hosts with the legacy ip_tables module keep using iptables-legacy.
+            readlink -f "$(command -v iptables)" | grep -q legacy
           '
+
+      - name: Smoke — docker-in-docker on a kernel without legacy ip_tables
+        run: |
+          set -euo pipefail
+          IMG=cirun-docker-runner-image:test-${{ matrix.variant }}
+          # Stand-in for a kernel that only has nf_tables: every legacy
+          # iptables call fails the way it does when ip_tables is missing.
+          stub=$(mktemp)
+          printf '%s\n' '#!/bin/sh' \
+            "echo \"iptables (legacy): can't initialize iptables table 'nat': Table does not exist (do you need to insmod?)\" >&2" \
+            'exit 3' > "$stub"
+          chmod 0755 "$stub"
+          docker run --rm --privileged \
+            -v "$stub:/usr/sbin/iptables-legacy:ro" \
+            -v "$stub:/usr/sbin/ip6tables-legacy:ro" \
+            "$IMG" bash -lc '
+              set -e
+              for i in $(seq 1 30); do
+                docker info >/dev/null 2>&1 && break
+                sleep 1
+              done
+              docker run --rm hello-world | head -5
+              readlink -f "$(command -v iptables)" | grep -q nft
+            '
 
       - name: Smoke — docker-out-of-docker (host socket)
         run: |
@@ -121,6 +147,7 @@ jobs:
           echo "$out"
           echo "$out" | grep -q "JOB_BODY_RAN"
           echo "$out" | grep -q "EXPECTED: docker unreachable"
+          echo "$out" | grep -q "docker daemon will NOT be started"
 
       - name: Smoke — CUDA libs present (gpu variant only)
         if: matrix.variant == 'gpu'
