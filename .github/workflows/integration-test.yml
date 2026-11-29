@@ -38,7 +38,9 @@ jobs:
           CIRUN_API_TOKEN: ${{ secrets.CIRUN_API_TOKEN }}
         run: |
           set -eu
-          sudo -E "$(which cirun-agent)" --install-service
+          # Pass only the token through sudo. Bare `sudo -E` is ignored by
+          # sudo-rs (the default sudo on newer Ubuntu runner images).
+          sudo --preserve-env=CIRUN_API_TOKEN "$(which cirun-agent)" --install-service
           for i in $(seq 1 15); do
             if systemctl is-active --quiet cirun-agent; then
               echo "cirun-agent active after $i s"
